@@ -800,7 +800,7 @@ body.tema-navidad{background:radial-gradient(900px 500px at 105% -10%,rgba(179,1
     <button class="mbtn" onclick="recargar()" aria-label="Actualizar"><svg class="i"><use href="#i-recargar"/></svg></button></div>
   <div class="velo" id="velo" onclick="menuMovil(false)"></div>
   <aside class="side no-print" id="side">
-    <div class="marca"><span class="emb emb-w"></span><div><b>VIGÍA</b><small>Rondas y bitácora GT · v21.2</small></div></div>
+    <div class="marca"><span class="emb emb-w"></span><div><b>VIGÍA</b><small>Rondas y bitácora GT · v21.3</small></div></div>
     <div class="nav-tit">Gestión</div>
     <button class="nav act" data-v="panel" onclick="verTab('panel')"><svg class="i"><use href="#i-panel"/></svg>Panel ejecutivo</button>
     <button class="nav" data-v="tabla" onclick="verTab('tabla')"><svg class="i"><use href="#i-lista"/></svg>Hallazgos</button>
@@ -1067,13 +1067,14 @@ function apiPost(body, cb){
     .then(function(r){return r.json();}).then(cb).catch(function(e){ cb({ok:false,error:e.message,red:true}); });
 }
 
+var BITS = [];   // registro de bitácoras/rondas recibidas, con o sin novedades
 function cargarDatos(cb){
   if(MODO_DEMO){
     H = cargarLocal() || JSON.parse(JSON.stringify(DEMO));
     enriquecer(); cb && cb(); return;
   }
   apiPost({accion:'listar'}, function(r){
-    if(r && r.ok){ H = r.hallazgos; enriquecer(); cb && cb(); }
+    if(r && r.ok){ H = r.hallazgos; BITS = r.bitacoras || []; enriquecer(); cb && cb(); }
     else toast('No se pudieron cargar los hallazgos: '+((r&&r.error)||'sin conexión'));
   });
 }
@@ -1857,11 +1858,15 @@ function reportes(s, o, de, ha){
   if(s===undefined){ s=$('iSede').value; o=$('iOrigen').value; de=$('iDesde').value; ha=$('iHasta').value; }
   var m={};
   H.forEach(function(x){ var f=String(x.fecha||'').slice(0,10); if(!f||(s&&x.sede!==s)||(o&&x.fuente!==o)||(de&&f<de)||(ha&&f>ha)) return;
-    var k=x.sede+'|'+f+'|'+x.fuente; if(!m[k]) m[k]={k:k,sede:x.sede,fecha:f,fuente:x.fuente,por:x.reportadoPor,n:0}; m[k].n++; });
+    var k=x.sede+'|'+f+'|'+x.fuente; if(!m[k]) m[k]={k:k,sede:x.sede,fecha:f,fuente:x.fuente,por:x.reportadoPor,n:0,correos:[]}; m[k].n++; });
+  (BITS||[]).forEach(function(b){ var f=String(b.fecha||'').slice(0,10); if(!f||(s&&b.sede!==s)||(o&&b.tipo!==o)||(de&&f<de)||(ha&&f>ha)) return;
+    var k=b.sede+'|'+f+'|'+b.tipo; if(!m[k]) m[k]={k:k,sede:b.sede,fecha:f,fuente:b.tipo,por:'',n:0,correos:[]};
+    if(b.gerente && String(m[k].por).toLowerCase().indexOf(b.gerente.toLowerCase())<0) m[k].por = m[k].por ? m[k].por+' y '+b.gerente : b.gerente;
+    if(b.correo && m[k].correos.indexOf(b.correo)<0) m[k].correos.push(b.correo); });
   return Object.keys(m).map(function(k){return m[k];}).sort(function(a,b){ return b.fecha.localeCompare(a.fecha)||a.sede.localeCompare(b.sede); });
 }
 function tipoCorto(f){ f=String(f||''); return f.indexOf('Ronda')>=0?'Ronda de seguridad':f.indexOf('Bitácora')>=0?'Bitácora GT':f; }
-function etiquetaReporte(r){ return fmt(r.fecha)+' · '+r.sede+' · '+tipoCorto(r.fuente)+' · '+r.por+' ('+hallazgosDeReporte(r.k).length+')'; }
+function etiquetaReporte(r){ var n=hallazgosDeReporte(r.k).length; return fmt(r.fecha)+' · '+r.sede+' · '+tipoCorto(r.fuente)+' · '+r.por+(n?' ('+n+')':' · sin novedades ✓'); }
 function hallazgosDeReporte(k){
   var p=k.split('|'), sede=p[0], f=p[1], fu=p[2], dm=f.slice(8,10)+'/'+f.slice(5,7);
   return H.filter(function(x){ if(x.sede!==sede) return false; if(String(x.fecha).slice(0,10)===f && x.fuente===fu) return true;
@@ -1951,7 +1956,21 @@ function renderInforme(){
             {name:'Abiertos en plazo',type:'bar',stack:'t',itemStyle:{color:'#2E75B6'},label:{show:true,fontSize:10,color:'#fff',formatter:function(p){return p.value||'';}},data:pr.map(function(p){return cuenta(L,function(x){return x.prioridad===p&&!x._cerrado&&!x._vencido;});})},
             {name:'Vencidos',type:'bar',stack:'t',itemStyle:{color:'#DE3B52',borderRadius:[5,5,0,0]},label:{show:true,fontSize:10,color:'#fff',formatter:function(p){return p.value||'';}},data:pr.map(function(p){return cuenta(L,function(x){return x.prioridad===p&&x._vencido;});})}]});
 }
+function constanciaSinNovedades(){
+  var p=INF.rep.split('|'), r0=reportes().filter(function(r){return r.k===INF.rep;})[0]||{por:'',correos:[]};
+  var tipo=String(p[2]).indexOf('Ronda')>=0?'RONDA DE SEGURIDAD':'BITÁCORA DE GERENTE EN TURNO';
+  var cod='CS-'+iniciales(p[0]).replace(/\s/g,'')+'-'+p[1].replace(/-/g,'');
+  return '<div class="inf">'+encabezadoInf('CONSTANCIA · '+tipo+' SIN NOVEDADES DE MANTENIMIENTO',cod)+
+    '<div class="inf-meta"><div><b>Sede</b>'+esc(p[0])+'</div><div><b>Fecha del reporte</b>'+fechaLarga(p[1])+'</div><div><b>Origen</b>'+esc(p[2])+'</div><div><b>Reportado por</b>'+esc(r0.por||'—')+'</div></div>'+
+    '<div style="margin:10px 0 4px"><span class="sello">✓ SIN NOVEDADES DE INFRAESTRUCTURA Y MANTENIMIENTO</span></div>'+
+    '<h2>1. CONSTANCIA</h2><p class="txt">La Coordinación de Mantenimiento deja constancia de que recibió y revisó la '+esc(String(p[2]).toLowerCase())+' del <b>'+fechaLarga(p[1])+'</b> de la sede <b>'+esc(p[0])+'</b>'+(r0.por?', diligenciada por <b>'+esc(r0.por)+'</b>':'')+'. En ella <b>no se reportaron novedades de infraestructura, dotación ni mantenimiento</b>, por lo que no se generaron hallazgos ni órdenes de trabajo.</p>'+
+    '<h2>2. SOPORTE</h2><p class="txt">El reporte original se conserva en el correo institucional mantenimiento@saluddelcaribe.com'+(r0.correos&&r0.correos.length?':</p><ul class="txt">'+r0.correos.map(function(u,i){ return '<li><a href="'+esc(u)+'" target="_blank" rel="noopener">Abrir el correo de la bitácora'+(r0.correos.length>1?' '+(i+1):'')+'</a></li>'; }).join('')+'</ul>':'.</p>')+
+    '<p class="txt">Quedó registrado automáticamente en VIGÍA (hoja "Bitácoras") como trazabilidad del proceso.</p>'+
+    '<div class="inf-firmas"><div class="fr">'+firmaRR()+'<div class="fr-l">Ricardo Rodríguez<br>Revisó · Coordinador de Mantenimiento</div></div></div>'+
+    '<div class="inf-pie">Documento generado por VIGÍA · IPS Salud del Caribe S.A.S.</div></div>';
+}
 function renderActaGrupo(L){
+  if(INF.modo==='rep' && !L.length){ $('informeDoc').innerHTML=constanciaSinNovedades(); return; }
   var orden={Alta:0,Media:1,Baja:2}; L=L.slice().sort(function(a,b){ return (b._cerrado-a._cerrado)||(orden[a.prioridad]-orden[b.prioridad])||String(a.id).localeCompare(String(b.id)); });
   var rep = INF.modo==='rep', p = rep?INF.rep.split('|'):null, s=$('iSede').value;
   var r0 = rep ? reportes().filter(function(r){return r.k===INF.rep;})[0] : null;
